@@ -168,12 +168,17 @@ for i in "${FIRMWARES[@]}"; do
     # Anan's samloader stores its logs in the current working directory, let's move into OUT_DIR just for this time
     (
     cd "$OUT_DIR" || exit 1
-    SAMLOADER_ARGS=()
     if [ -n "$PINNED_FIRMWARE" ]; then
-        # samloader -v takes the 4-part version (PDA/CSC/PDA/PDA)
-        SAMLOADER_ARGS+=(-v "$PINNED_FIRMWARE/$(cut -d "/" -f 1 -s <<< "$PINNED_FIRMWARE")")
+        # samloader -v does NOT fetch old releases: FUS treats the version as the
+        # device current version and always returns the latest binary (verified
+        # 2026-12-01: -v August resolved to the November zip). asgard can download
+        # a specific older release from FUS history, so use it for pinned firmware.
+        # asgard --firmware takes the 4-part version (PDA/CSC/PDA/PDA).
+        EVAL "asgard download \"$MODEL\" \"$CSC\" --firmware \"$PINNED_FIRMWARE/$(cut -d "/" -f 1 -s <<< "$PINNED_FIRMWARE")\" --decrypt --resume --output \"$ODIN_DIR/${MODEL}_${CSC}\"" || exit 1
+        rm -f "$ODIN_DIR/${MODEL}_${CSC}"/*.enc4 "$ODIN_DIR/${MODEL}_${CSC}"/*.resume.json
+    else
+        samloader -m "$MODEL" -r "$CSC" -i "$IMEI" -s "$SERIAL_NO" download -O "$ODIN_DIR/${MODEL}_${CSC}" 1> /dev/null || exit 1
     fi
-    samloader -m "$MODEL" -r "$CSC" -i "$IMEI" -s "$SERIAL_NO" download "${SAMLOADER_ARGS[@]}" -O "$ODIN_DIR/${MODEL}_${CSC}" 1> /dev/null || exit 1
     )
 
     ZIP_FILE="$(find "$ODIN_DIR/${MODEL}_${CSC}" -name "*.zip" | sort -r | head -n 1)"
