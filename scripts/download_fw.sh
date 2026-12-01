@@ -119,6 +119,20 @@ for i in "${FIRMWARES[@]}"; do
         exit 1
     fi
 
+    # PINNED FIRMWARE (savierow fork, a33x): August 2026 firmware.
+    # The deknox patches were generated against August firmware (upstream 1cb8647);
+    # November firmware changed UserManagerService, so the Nuke-Knox-SDP patch no longer applies.
+    # Pin the download to August instead of latest for the two models below.
+    PINNED_FIRMWARE=""
+    case "$MODEL" in
+        SM-S901B) PINNED_FIRMWARE="S901BXXSOGZH3/S901BOXMOGZH3/S901BXXSOGZH3" ;;
+        SM-A336E) PINNED_FIRMWARE="A336EDXSKGZH2/A336EOLMKGZH2/A336EDXSKGZH2" ;;
+    esac
+    if [ -n "$PINNED_FIRMWARE" ]; then
+        LOG "- Pinned firmware override: $PINNED_FIRMWARE"
+        LATEST_FIRMWARE="$PINNED_FIRMWARE"
+    fi
+
     LOG_STEP_IN "- Processing $MODEL firmware with $CSC CSC"
     LOG "- Downloaded firmware: $(cat "$ODIN_DIR/${MODEL}_${CSC}/.downloaded" 2> /dev/null)"
     LOG "- Extracted firmware: $(cat "$FW_DIR/${MODEL}_${CSC}/.extracted" 2> /dev/null)"
@@ -154,7 +168,12 @@ for i in "${FIRMWARES[@]}"; do
     # Anan's samloader stores its logs in the current working directory, let's move into OUT_DIR just for this time
     (
     cd "$OUT_DIR" || exit 1
-    samloader -m "$MODEL" -r "$CSC" -i "$IMEI" -s "$SERIAL_NO" download -O "$ODIN_DIR/${MODEL}_${CSC}" 1> /dev/null || exit 1
+    SAMLOADER_ARGS=()
+    if [ -n "$PINNED_FIRMWARE" ]; then
+        # samloader -v takes the 4-part version (PDA/CSC/PDA/PDA)
+        SAMLOADER_ARGS+=(-v "$PINNED_FIRMWARE/$(cut -d "/" -f 1 -s <<< "$PINNED_FIRMWARE")")
+    fi
+    samloader -m "$MODEL" -r "$CSC" -i "$IMEI" -s "$SERIAL_NO" download "${SAMLOADER_ARGS[@]}" -O "$ODIN_DIR/${MODEL}_${CSC}" 1> /dev/null || exit 1
     )
 
     ZIP_FILE="$(find "$ODIN_DIR/${MODEL}_${CSC}" -name "*.zip" | sort -r | head -n 1)"
