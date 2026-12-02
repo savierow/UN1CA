@@ -1,0 +1,358 @@
+name: Patch health check
+
+on:
+  schedule:
+    # Monthly, on the 1st at 03:00 UTC.
+    - cron: '0 3 1 * *'
+  workflow_dispatch:
+
+jobs:
+  health:
+    name: Patch health check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: 'recursive'
+
+      - name: Free disk space (1/3)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          sudo docker builder prune -a
+
+      - name: Free disk space (2/3)
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+
+      - name: Free disk space (3/3)
+        uses: rokibhasansagar/slimhub_actions@main
+        with:
+          retain: 'compiler_cmake'
+
+      - name: Prepare apt cache directory
+        run: sudo mkdir -p /var/cache/apt/archives && sudo chmod 777 /var/cache/apt/archives
+
+      - name: Cache apt archives
+        # Repeat runs reuse already-downloaded .debs instead of fetching them
+        # again. The directory is made world-writable above so the cache
+        # action (runner user) can restore into this root-owned path.
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-archives-${{ runner.os }}-v1
+
+      - name: Test apt mirrors and use fastest
+        # GitHub runners live in Azure datacenters (US/EU), so only US/EU
+        # mirrors are tested here. Never add Indonesian mirrors.
+        # Benchmarks each candidate by downloading the small noble Release
+        # file, then points apt at the fastest one. Ubuntu 24.04 uses the
+        # DEB822 file /etc/apt/sources.list.d/ubuntu.sources, so only the
+        # archive host URI is replaced; security.ubuntu.com is left alone.
+        # Never fails the job: on any error the default mirror stays.
+        run: |
+          set +e
+          MIRRORS="http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu http://us.archive.ubuntu.com/ubuntu http://mirrors.kernel.org/ubuntu http://mirror.math.princeton.edu/pub/ubuntu http://mirrors.ocf.berkeley.edu/ubuntu"
+          BEST=""
+          BEST_TIME=9999
+          for M in $MIRRORS; do
+            T=$(curl -fsSL -L --max-time 20 -o /dev/null -w "%{time_total}" "$M/dists/noble/Release" 2>/dev/null)
+            if [ -n "$T" ]; then
+              echo "mirror $M: ${T}s"
+              FASTER=$(awk -v a="$T" -v b="$BEST_TIME" 'BEGIN { print (a < b) ? 1 : 0 }')
+              if [ "$FASTER" = "1" ]; then
+                BEST_TIME="$T"
+                BEST="$M"
+              fi
+            else
+              echo "mirror $M: failed"
+            fi
+          done
+          if [ -n "$BEST" ]; then
+            echo "fastest mirror: $BEST (${BEST_TIME}s), switching apt to it"
+            sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#$BEST#g" /etc/apt/sources.list.d/ubuntu.sources || true
+            if [ -f /etc/apt/sources.list ]; then
+              sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#$BEST#g" /etc/apt/sources.list || true
+            fi
+            grep -h "^URIs:" /etc/apt/sources.list.d/ubuntu.sources || true
+          else
+            echo "all mirrors failed, keeping default apt mirror"
+          fi
+          exit 0
+
+      - name: Set up build environment
+        run: |
+          sudo apt update
+          DEBIAN_FRONTEND=noninteractive sudo apt install -yq \
+            attr ccache clang ffmpeg libbrotli-dev libbz2-dev \
+            libgtest-dev libprotobuf-dev libunwind-dev libpcre2-dev \
+            libzstd-dev lld protobuf-compiler webp
+          sudo apt install -yq linux-modules-extra-$(uname -r) || sudo apt install -yq linux-modules-extra-azure || echo "linux-modules-extra not available for this kernel, continuing without it"
+          sudo modprobe erofs f2fs || echo "erofs/f2fs modules not loadable, continuing"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo -n "${{ secrets.PLATFORM_KEY_PK8 }}" | base64 --decode > security/unica_platform.pk8
+          echo -n "${{ secrets.PLATFORM_KEY_PEM }}" | base64 --decode > security/unica_platform.x509.pem
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Generate build config
+        run: |
+          source ./buildenv.sh a33x
+          {
+            echo "DEBUG=$DEBUG"
+            echo "SRC_DIR=$SRC_DIR"
+            echo "OUT_DIR=$OUT_DIR"
+            echo "ODIN_DIR=$ODIN_DIR"
+            echo "FW_DIR=$FW_DIR"
+            echo "TOOLS_DIR=$TOOLS_DIR"
+            echo "APKTOOL_DIR=$APKTOOL_DIR"
+            echo "WORK_DIR=$WORK_DIR"
+            echo "TMP_DIR=$TMP_DIR"
+          } >> "$GITHUB_ENV"
+          sed -e "/Automatically/d" -e "s/\"//g" "$OUT_DIR/config.sh" >> "$GITHUB_ENV"
+          echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
+
+      - name: Cache built tools
+        # build_dependencies.sh (external/make.sh) skips rebuilding any tool
+        # whose binary already exists in out/tools/bin (CHECK_TOOLS), so a
+        # cache hit skips the apktool/android-tools/erofs-utils/signapk
+        # builds. Key includes the repo commit so a submodule bump rebuilds
+        # once. out/target/a33x/apktool is NOT cached: it is the decode
+        # workdir, not the built tool.
+        uses: actions/cache@v4
+        with:
+          path: out/tools/bin
+          key: tools-${{ runner.os }}-${{ github.sha }}-v1
+
+      - name: Build dependencies
+        run: ./scripts/build_dependencies.sh
+
+      - name: Download source firmware (S22 only)
+        # Only the SOURCE (S22) firmware is needed: the deknox patches apply
+        # to the source jars/APKs, so the A33 target firmware (~7 GB) is skipped.
+        uses: nick-fields/retry@v4
+        with:
+          timeout_minutes: 60
+          max_attempts: 3
+          retry_on: error
+          command: ./scripts/download_fw.sh --ignore-target
+
+      - name: Extract source firmware (S22 only)
+        run: ./scripts/extract_fw.sh --ignore-target
+
+      - name: Test all deknox patches against latest firmware
+        run: |
+          set +e
+          source ./buildenv.sh a33x
+          WORK="$OUT_DIR/patch-health"
+          mkdir -p "$WORK/artifacts"
+          echo "Patch health check - $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee "$WORK/artifacts/summary.log"
+          # The deknox patches apply to the SOURCE firmware (S22) files, not
+          # the target (A33) files: create_work_dir.sh copies the source
+          # system into the work dir and customize.sh decodes that.
+          SRC_FW_PATH="$(cut -d "/" -f 1 -s <<< "$SOURCE_FIRMWARE")_$(cut -d "/" -f 2 -s <<< "$SOURCE_FIRMWARE")"
+          SRC_FW_DIR="$FW_DIR/$SRC_FW_PATH"
+          FAILED=0
+
+          # Decode one target file (jar/apk) from the source firmware into
+          # $WORK/<target>.out and a working copy $WORK/<target>.test.
+          # APKs are decoded with -r (no resources): the deknox patches only
+          # touch smali, and -r avoids the framework-res install the build
+          # does for APKs.
+          decode_target() {
+            local TARGET="$1"
+            local FILE SMALI_COUNT
+            if [[ "$TARGET" == *.jar ]]; then
+              FILE="$SRC_FW_DIR/system/system/framework/$TARGET"
+              [ -f "$FILE" ] || FILE=$(find "$SRC_FW_DIR" -name "$TARGET" | head -n 1)
+            else
+              FILE=$(find "$SRC_FW_DIR" -name "$TARGET" | head -n 1)
+            fi
+            if [ -z "$FILE" ]; then
+              echo "ERROR: $TARGET not found in source firmware" | tee -a "$WORK/artifacts/summary.log"
+              FAILED=1
+              return 0
+            fi
+            echo "$TARGET: $FILE"
+            if [[ "$TARGET" == *.apk ]]; then
+              "$TOOLS_DIR/bin/apktool" d -r -f "$FILE" -o "$WORK/$TARGET.out" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
+            else
+              "$TOOLS_DIR/bin/apktool" d -f "$FILE" -o "$WORK/$TARGET.out" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
+            fi
+            SMALI_COUNT=$(find "$WORK/$TARGET.out" -name "*.smali" | wc -l)
+            echo "$TARGET decoded smali files: $SMALI_COUNT"
+            if [ "$SMALI_COUNT" -eq 0 ]; then
+              echo "ERROR: apktool produced no smali for $TARGET" | tee -a "$WORK/artifacts/summary.log"
+              FAILED=1
+              return 0
+            fi
+            cp -r "$WORK/$TARGET.out" "$WORK/$TARGET.test"
+            # Only services.jar gets the SourceFile replacement in the build
+            # (customize.sh does it for services.jar only). The other patches
+            # expect the original .source lines.
+            if [ "$TARGET" = "services.jar" ]; then
+              find "$WORK/$TARGET.test" -name "*.smali" -exec sed -i 's/^\.source.*/\.source "SourceFile"/g' {} +
+            fi
+            return 0
+          }
+
+          # Apply one patch file to a decoded target tree (defaults to the
+          # target's .test tree) and record OK / REJECTED / SKIPPED /
+          # SKIPPED-ALL / ERROR. Any non-OK result fails the job at the end.
+          apply_patch() {
+            local PATCH="$1"
+            local DIR="${2:-}"
+            local TARGET MOD TOTAL SKIPPED APPLY_EXIT STATUS REJ_LIST
+            TARGET=$(basename "$(dirname "$PATCH")")
+            MOD=$(basename "$(dirname "$(dirname "$PATCH")")")
+            if [ -z "$DIR" ]; then
+              DIR="$WORK/$TARGET.test"
+            fi
+            if [ ! -f "$SRC_DIR/$PATCH" ]; then
+              echo "ERROR $PATCH: patch file not found" | tee -a "$WORK/artifacts/summary.log"
+              FAILED=1
+              return 0
+            fi
+            if [ ! -d "$DIR" ]; then
+              echo "SKIP $PATCH: target dir $DIR missing" | tee -a "$WORK/artifacts/summary.log"
+              FAILED=1
+              return 0
+            fi
+            TOTAL=$(grep -c '^diff --git' "$SRC_DIR/$PATCH")
+            (cd "$DIR" && git apply --reject --whitespace=nowarn "$SRC_DIR/$PATCH" > "$WORK/last-apply.log" 2>&1)
+            APPLY_EXIT=$?
+            SKIPPED=$(grep -c "Skipped patch" "$WORK/last-apply.log" || true)
+            REJ_LIST=$(cd "$DIR" && find . -name "*.rej" | sort)
+            STATUS="OK"
+            if [ -n "$REJ_LIST" ]; then
+              STATUS="REJECTED"
+            elif [ "$APPLY_EXIT" -ne 0 ]; then
+              STATUS="ERROR"
+            elif [ "$SKIPPED" -gt 0 ]; then
+              STATUS="SKIPPED"
+            fi
+            if [ "$SKIPPED" -ge "$TOTAL" ] && [ "$TOTAL" -gt 0 ]; then
+              STATUS="SKIPPED-ALL"
+            fi
+            echo "$STATUS $PATCH (target $TARGET, $SKIPPED of $TOTAL files skipped)" | tee -a "$WORK/artifacts/summary.log"
+            if [ "$STATUS" != "OK" ]; then
+              FAILED=1
+              if [ -n "$REJ_LIST" ]; then
+                while IFS= read -r rej; do
+                  rel="${rej#./}"
+                  rel="${rel%.rej}"
+                  mkdir -p "$WORK/artifacts/$MOD/$TARGET/$(dirname "$rel")"
+                  cp "$WORK/$TARGET.out/$rel" "$WORK/artifacts/$MOD/$TARGET/$rel" 2>/dev/null || true
+                  cp "$DIR/$rej" "$WORK/artifacts/$MOD/$TARGET/$rel.rej"
+                done <<< "$REJ_LIST"
+              fi
+              cp "$WORK/last-apply.log" "$WORK/artifacts/$MOD-$TARGET-$(basename "$PATCH" .patch)-apply.log"
+            fi
+            (cd "$DIR" && find . -name "*.rej" -delete)
+            return 0
+          }
+
+          apply_mod() {
+            local MOD="$1"
+            local PATCH
+            for PATCH in $(cd "$SRC_DIR/unica/mods/deknox/$MOD" && find . -name "*.patch" | sort); do
+              apply_patch "unica/mods/deknox/$MOD/${PATCH#./}"
+            done
+          }
+
+          # HDM replacements (customize.sh): the hdm patches expect the HDM
+          # version and policy type already substituted in Traceur.apk and
+          # knoxsdk.jar, so replicate those two replacements here, after
+          # ddar and before hdm.
+          apply_hdm_replacements() {
+            local HDM_SMALI="smali/com/samsung/android/knox/hdm/HdmManager.smali"
+            local SRC_FILE="$WORK/knoxsdk.jar.test/$HDM_SMALI"
+            if [ ! -f "$SRC_FILE" ]; then
+              echo "WARNING: $HDM_SMALI not found in knoxsdk.jar, skipping HDM replacements" | tee -a "$WORK/artifacts/summary.log"
+              return 0
+            fi
+            local HDM_VERSION HDM_POLICY_TYPE
+            HDM_VERSION=$(grep "const.* - .*\\w\"" "$SRC_FILE" | tr -d "\"" | awk '{print $3}' | head -n 1)
+            HDM_POLICY_TYPE=$(grep "const.* - .*\\w\"" "$SRC_FILE" | tr -d "\"" | awk '{print $5}' | head -n 1)
+            if [ -z "$HDM_VERSION" ] || [ -z "$HDM_POLICY_TYPE" ]; then
+              echo "WARNING: could not read HDM version/policy type, skipping HDM replacements" | tee -a "$WORK/artifacts/summary.log"
+              return 0
+            fi
+            echo "HDM replacements: HDM_VERSION=$HDM_VERSION HDM_POLICY_TYPE=$HDM_POLICY_TYPE" | tee -a "$WORK/artifacts/summary.log"
+            local F
+            for F in "$WORK/Traceur.apk.test/$HDM_SMALI" "$WORK/knoxsdk.jar.test/$HDM_SMALI"; do
+              [ -f "$F" ] || continue
+              sed -i "s/HDM_VERSION/$HDM_VERSION/g; s/HDM_POLICY_TYPE/$HDM_POLICY_TYPE/g" "$F"
+            done
+            return 0
+          }
+
+          TARGETS=$(cd "$SRC_DIR/unica/mods/deknox" && find . -name "*.patch" -exec dirname {} \; | xargs -n1 basename | sort -u)
+          echo "Targets to decode: $TARGETS" | tee -a "$WORK/artifacts/summary.log"
+          for T in $TARGETS; do
+            decode_target "$T"
+          done
+
+          # Main sequence, in the same order customize.sh applies them for
+          # a33x (essi, ESE chip present): sdp, ddar, hdm, knoxguard, kmxai,
+          # blockchain (the else branch of the ESE if/else).
+          apply_mod sdp
+          apply_mod ddar
+          apply_hdm_replacements
+          apply_mod hdm
+          apply_mod knoxguard
+          apply_mod kmxai
+          apply_mod blockchain
+
+          # Conditional/alternative patches, each on a fresh decode so they
+          # cannot interfere with the main sequence or each other.
+          # vold is only applied by the build for qssi targets (a33x is essi).
+          # ese+blockchain is only applied when the target has no ESE chip
+          # (a33x has one, so the build uses blockchain instead).
+          for MOD in vold ese+blockchain; do
+            for PATCH in $(cd "$SRC_DIR/unica/mods/deknox/$MOD" && find . -name "*.patch" | sort); do
+              TARGET=$(basename "$(dirname "$PATCH")")
+              rm -rf "$WORK/$TARGET.alt"
+              if [ -d "$WORK/$TARGET.out" ]; then
+                cp -r "$WORK/$TARGET.out" "$WORK/$TARGET.alt"
+                if [ "$TARGET" = "services.jar" ]; then
+                  find "$WORK/$TARGET.alt" -name "*.smali" -exec sed -i 's/^\.source.*/\.source "SourceFile"/g' {} +
+                fi
+                apply_patch "unica/mods/deknox/$MOD/${PATCH#./}" "$WORK/$TARGET.alt"
+              else
+                echo "SKIP unica/mods/deknox/$MOD/${PATCH#./}: $TARGET was not decoded" | tee -a "$WORK/artifacts/summary.log"
+                FAILED=1
+              fi
+              rm -rf "$WORK/$TARGET.alt"
+            done
+          done
+
+          echo "=== summary ===" | tee -a "$WORK/artifacts/summary.log"
+          OK_COUNT=$(grep -c "^OK " "$WORK/artifacts/summary.log" || true)
+          echo "OK patches: $OK_COUNT" | tee -a "$WORK/artifacts/summary.log"
+          grep -E "^(REJECTED|SKIPPED|SKIP|ERROR)" "$WORK/artifacts/summary.log" || true
+          if [ "$FAILED" -ne 0 ]; then
+            echo "RESULT: FAIL - one or more patches did not apply cleanly" | tee -a "$WORK/artifacts/summary.log"
+            exit 1
+          fi
+          echo "RESULT: PASS - all deknox patches apply cleanly" | tee -a "$WORK/artifacts/summary.log"
+          exit 0
+
+      - name: Upload patch health results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: patch-health
+          path: out/patch-health/artifacts
+          if-no-files-found: error
+          retention-days: 7
