@@ -88,8 +88,12 @@ jobs:
           source ./buildenv.sh a33x
           WORK="$OUT_DIR/regen-sdp"
           mkdir -p "$WORK/artifacts"
+          # The SDP patches apply to the SOURCE firmware (S22) jars, not the
+          # target (A33) jars: create_work_dir.sh copies the source system
+          # into the work dir and customize.sh decodes that services.jar.
+          SRC_FW_PATH="$(cut -d "/" -f 1 -s <<< "$SOURCE_FIRMWARE")_$(cut -d "/" -f 2 -s <<< "$SOURCE_FIRMWARE")"
           for JAR in services framework; do
-            JAR_PATH=$(find "$FW_DIR" -path "*system/framework/$JAR.jar" | head -n 1)
+            JAR_PATH=$(find "$FW_DIR/$SRC_FW_PATH" -path "*system/framework/$JAR.jar" | head -n 1)
             if [ -z "$JAR_PATH" ]; then
               echo "$JAR.jar not found under $FW_DIR" | tee -a "$WORK/artifacts/$JAR-apply.log"
               find "$FW_DIR" -maxdepth 3 | head -50
@@ -97,6 +101,12 @@ jobs:
             fi
             echo "$JAR.jar: $JAR_PATH"
             "$TOOLS_DIR/bin/apktool" d -f "$JAR_PATH" -o "$WORK/$JAR.jar.out"
+            SMALI_COUNT=$(find "$WORK/$JAR.jar.out" -name "*.smali" | wc -l)
+            echo "$JAR decoded smali files: $SMALI_COUNT"
+            if [ "$SMALI_COUNT" -eq 0 ]; then
+              echo "ERROR: apktool produced no smali for $JAR.jar" >&2
+              exit 1
+            fi
             cp -r "$WORK/$JAR.jar.out" "$WORK/$JAR.jar.test"
             find "$WORK/$JAR.jar.test" -name "*.smali" -exec sed -i 's/^\.source.*/\.source "SourceFile"/g' {} +
             cd "$WORK/$JAR.jar.test"
@@ -114,8 +124,16 @@ jobs:
               cp "$WORK/$JAR.jar.test/$rej" "$WORK/artifacts/$JAR/$rel.rej"
             done < <(cd "$WORK/$JAR.jar.test" && find . -name "*.rej")
             cp "$WORK/$JAR-apply.log" "$WORK/artifacts/$JAR-apply.log"
+            mkdir -p "$WORK/artifacts/$JAR"
             echo "$JAR failed files:"
             find "$WORK/artifacts/$JAR" -name "*.rej" | sed 's/\.rej$//' || true
+            TOTAL_FILES=$(grep -c '^diff --git' "$SRC_DIR/unica/mods/deknox/sdp/$JAR.jar/0001-Nuke-Knox-SDP.patch")
+            SKIPPED=$(grep -c "Skipped patch" "$WORK/$JAR-apply.log" || true)
+            echo "$JAR: $SKIPPED of $TOTAL_FILES patch files skipped"
+            if [ "$SKIPPED" -ge "$TOTAL_FILES" ]; then
+              echo "ERROR: every patch file was skipped for $JAR.jar, wrong jar decoded" >&2
+              exit 1
+            fi
           done
           echo "done, artifacts:"
           find "$WORK/artifacts" -type f | head -50
