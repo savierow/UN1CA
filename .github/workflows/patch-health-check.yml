@@ -164,6 +164,19 @@ jobs:
           SRC_FW_DIR="$FW_DIR/$SRC_FW_PATH"
           FAILED=0
 
+          # Decode exactly like the build does (scripts/apktool.sh): install
+          # the source framework, then decode with --no-debug-info, one
+          # thread, and the framework tag. A plain `apktool d -f` decodes
+          # only classes.dex from services.jar (and makes every patch skip
+          # all files), while the build decodes it into smali/ +
+          # smali_classes2/. This bit us in regen #4 and in health check #1.
+          FRAMEWORK_DIR="$TOOLS_DIR/apktool/framework"
+          TAG="$(grep "^ro.build.version.incremental=" "$SRC_FW_DIR/system/system/build.prop" | cut -d= -f2)"
+          echo "framework tag: $TAG"
+          if [ ! -f "$FRAMEWORK_DIR/1-$TAG.apk" ]; then
+            "$TOOLS_DIR/bin/apktool" if -p "$FRAMEWORK_DIR" -t "$TAG" "$SRC_FW_DIR/system/system/framework/framework-res.apk"
+          fi
+
           # Decode one target file (jar/apk) from the source firmware into
           # $WORK/<target>.out and a working copy $WORK/<target>.test.
           # APKs are decoded with -r (no resources): the deknox patches only
@@ -184,11 +197,15 @@ jobs:
               return 0
             fi
             echo "$TARGET: $FILE"
+            echo "$TARGET dex files:"
+            unzip -l "$FILE" | grep -E "classes[0-9]*\.dex" || true
             if [[ "$TARGET" == *.apk ]]; then
-              "$TOOLS_DIR/bin/apktool" d -r -f "$FILE" -o "$WORK/$TARGET.out" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
+              "$TOOLS_DIR/bin/apktool" d -r --no-debug-info -j 1 -o "$WORK/$TARGET.out" -p "$FRAMEWORK_DIR" -t "$TAG" "$FILE" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
             else
-              "$TOOLS_DIR/bin/apktool" d -f "$FILE" -o "$WORK/$TARGET.out" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
+              "$TOOLS_DIR/bin/apktool" d --no-debug-info -j 1 -o "$WORK/$TARGET.out" -p "$FRAMEWORK_DIR" -t "$TAG" "$FILE" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
             fi
+            echo "$TARGET decoded dirs:"
+            ls "$WORK/$TARGET.out"
             SMALI_COUNT=$(find "$WORK/$TARGET.out" -name "*.smali" | wc -l)
             echo "$TARGET decoded smali files: $SMALI_COUNT"
             if [ "$SMALI_COUNT" -eq 0 ]; then
