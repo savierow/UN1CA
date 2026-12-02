@@ -8,6 +8,8 @@ jobs:
     name: Build a33x
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repo
@@ -30,6 +32,56 @@ jobs:
         uses: rokibhasansagar/slimhub_actions@main
         with:
           retain: 'compiler_cmake'
+
+      - name: Prepare apt cache directory
+        run: sudo mkdir -p /var/cache/apt/archives && sudo chmod 777 /var/cache/apt/archives
+
+      - name: Cache apt archives
+        # Repeat runs reuse already-downloaded .debs instead of fetching them
+        # again. The directory is made world-writable above so the cache
+        # action (runner user) can restore into this root-owned path.
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-archives-${{ runner.os }}-v1
+
+      - name: Test apt mirrors and use fastest
+        # GitHub runners live in Azure datacenters (US/EU), so only US/EU
+        # mirrors are tested here. Never add Indonesian mirrors.
+        # Benchmarks each candidate by downloading the small noble Release
+        # file, then points apt at the fastest one. Ubuntu 24.04 uses the
+        # DEB822 file /etc/apt/sources.list.d/ubuntu.sources, so only the
+        # archive host URI is replaced; security.ubuntu.com is left alone.
+        # Never fails the job: on any error the default mirror stays.
+        run: |
+          set +e
+          MIRRORS="http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu http://us.archive.ubuntu.com/ubuntu http://mirrors.kernel.org/ubuntu http://mirror.math.princeton.edu/pub/ubuntu http://mirrors.ocf.berkeley.edu/ubuntu"
+          BEST=""
+          BEST_TIME=9999
+          for M in $MIRRORS; do
+            T=$(curl -fsSL -L --max-time 20 -o /dev/null -w "%{time_total}" "$M/dists/noble/Release" 2>/dev/null)
+            if [ -n "$T" ]; then
+              echo "mirror $M: ${T}s"
+              FASTER=$(awk -v a="$T" -v b="$BEST_TIME" 'BEGIN { print (a < b) ? 1 : 0 }')
+              if [ "$FASTER" = "1" ]; then
+                BEST_TIME="$T"
+                BEST="$M"
+              fi
+            else
+              echo "mirror $M: failed"
+            fi
+          done
+          if [ -n "$BEST" ]; then
+            echo "fastest mirror: $BEST (${BEST_TIME}s), switching apt to it"
+            sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#$BEST#g" /etc/apt/sources.list.d/ubuntu.sources || true
+            if [ -f /etc/apt/sources.list ]; then
+              sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#$BEST#g" /etc/apt/sources.list || true
+            fi
+            grep -h "^URIs:" /etc/apt/sources.list.d/ubuntu.sources || true
+          else
+            echo "all mirrors failed, keeping default apt mirror"
+          fi
+          exit 0
 
       - name: Set up build environment
         run: |
@@ -69,6 +121,18 @@ jobs:
           sed -e "/Automatically/d" -e "s/\"//g" "$OUT_DIR/config.sh" >> "$GITHUB_ENV"
           echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
 
+      - name: Cache built tools
+        # build_dependencies.sh (external/make.sh) skips rebuilding any tool
+        # whose binary already exists in out/tools/bin (CHECK_TOOLS), so a
+        # cache hit skips the apktool/android-tools/erofs-utils/signapk
+        # builds. Key includes the repo commit so a submodule bump rebuilds
+        # once. out/target/a33x/apktool is NOT cached: it is the decode
+        # workdir, not the built tool.
+        uses: actions/cache@v4
+        with:
+          path: out/tools/bin
+          key: tools-${{ runner.os }}-${{ github.sha }}-v1
+
       - name: Build dependencies
         run: ./scripts/build_dependencies.sh
 
@@ -95,6 +159,16 @@ jobs:
             out/a33x_*-target_files.zip
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish GitHub Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="a33x-3.2.1-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" out/UN1CA_*.zip out/a33x_*-target_files.zip \
+            --title "UN1CA a33x $TAG" \
+            --notes "Automated UN1CA 3.2.1 build for Galaxy A33 5G (a33x) from ${{ github.sha }}. Signed with test keys."
 
       - name: Upload build logs
         if: failure()
