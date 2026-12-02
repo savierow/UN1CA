@@ -46,43 +46,18 @@ jobs:
           path: /var/cache/apt/archives
           key: apt-archives-${{ runner.os }}-v1
 
-      - name: Test apt mirrors and use fastest
-        # GitHub runners live in Azure datacenters (US/EU), so only US/EU
-        # mirrors are tested here. Never add Indonesian mirrors.
-        # Benchmarks each candidate by downloading the small noble Release
-        # file, then points apt at the fastest one. Ubuntu 24.04 uses the
+      - name: Use Azure apt mirror
+        # Always use the Azure archive mirror (GitHub runners live in Azure
+        # datacenters, so this mirror is the fastest and most reliable).
+        # Pinned by user decision, no benchmarking. Ubuntu 24.04 uses the
         # DEB822 file /etc/apt/sources.list.d/ubuntu.sources, so only the
         # archive host URI is replaced; security.ubuntu.com is left alone.
-        # Never fails the job: on any error the default mirror stays.
         run: |
-          set +e
-          MIRRORS="http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu http://us.archive.ubuntu.com/ubuntu http://mirrors.kernel.org/ubuntu http://mirror.math.princeton.edu/pub/ubuntu http://mirrors.ocf.berkeley.edu/ubuntu"
-          BEST=""
-          BEST_TIME=9999
-          for M in $MIRRORS; do
-            T=$(curl -fsSL -L --max-time 20 -o /dev/null -w "%{time_total}" "$M/dists/noble/Release" 2>/dev/null)
-            if [ -n "$T" ]; then
-              echo "mirror $M: ${T}s"
-              FASTER=$(awk -v a="$T" -v b="$BEST_TIME" 'BEGIN { print (a < b) ? 1 : 0 }')
-              if [ "$FASTER" = "1" ]; then
-                BEST_TIME="$T"
-                BEST="$M"
-              fi
-            else
-              echo "mirror $M: failed"
-            fi
-          done
-          if [ -n "$BEST" ]; then
-            echo "fastest mirror: $BEST (${BEST_TIME}s), switching apt to it"
-            sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#$BEST#g" /etc/apt/sources.list.d/ubuntu.sources || true
-            if [ -f /etc/apt/sources.list ]; then
-              sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#$BEST#g" /etc/apt/sources.list || true
-            fi
-            grep -h "^URIs:" /etc/apt/sources.list.d/ubuntu.sources || true
-          else
-            echo "all mirrors failed, keeping default apt mirror"
+          sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g" /etc/apt/sources.list.d/ubuntu.sources || true
+          if [ -f /etc/apt/sources.list ]; then
+            sudo sed -i -E "s#https?://[a-z0-9.-]*archive\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g" /etc/apt/sources.list || true
           fi
-          exit 0
+          grep -h "^URIs:" /etc/apt/sources.list.d/ubuntu.sources || true
 
       - name: Set up build environment
         run: |
