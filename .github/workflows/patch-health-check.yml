@@ -154,9 +154,12 @@ jobs:
 
           # Decode one target file (jar/apk) from the source firmware into
           # $WORK/<target>.out and a working copy $WORK/<target>.test.
-          # APKs are decoded with -r (no resources): the deknox patches only
-          # touch smali, and -r avoids the framework-res install the build
-          # does for APKs.
+          # Decoded exactly like the build does (scripts/apktool.sh): no -r
+          # flag, so resources are decoded too. An earlier version used -r
+          # for APKs, but that hides res/ entirely and changes
+          # AndroidManifest.xml, so every patch touching resources or the
+          # manifest falsely failed (daagent, setupwizard, tweaks in HC #4).
+          # The framework is already installed above, so a full decode works.
           decode_target() {
             local TARGET="$1"
             local FILE SMALI_COUNT
@@ -174,11 +177,7 @@ jobs:
             echo "$TARGET: $FILE"
             echo "$TARGET dex files:"
             unzip -l "$FILE" | grep -E "classes[0-9]*\.dex" || true
-            if [[ "$TARGET" == *.apk ]]; then
-              "$TOOLS_DIR/bin/apktool" d -r --no-debug-info -j 1 -o "$WORK/$TARGET.out" -p "$FRAMEWORK_DIR" -t "$TAG" "$FILE" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
-            else
-              "$TOOLS_DIR/bin/apktool" d --no-debug-info -j 1 -o "$WORK/$TARGET.out" -p "$FRAMEWORK_DIR" -t "$TAG" "$FILE" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
-            fi
+            "$TOOLS_DIR/bin/apktool" d --no-debug-info -j 1 -o "$WORK/$TARGET.out" -p "$FRAMEWORK_DIR" -t "$TAG" "$FILE" || { echo "ERROR: apktool failed on $TARGET" | tee -a "$WORK/artifacts/summary.log"; FAILED=1; return 0; }
             echo "$TARGET decoded dirs:"
             ls "$WORK/$TARGET.out"
             SMALI_COUNT=$(find "$WORK/$TARGET.out" -name "*.smali" | wc -l)
