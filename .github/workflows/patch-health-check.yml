@@ -246,7 +246,14 @@ jobs:
               return 0
             fi
             TOTAL=$(grep -c '^diff --git' "$SRC_DIR/$PATCH")
-            (cd "$DIR" && git apply --reject --whitespace=nowarn "$SRC_DIR/$PATCH" > "$WORK/last-apply.log" 2>&1)
+            # Apply exactly like the build does (APPLY_PATCH in
+            # scripts/utils/module_utils.sh): --directory + --unsafe-paths
+            # from the repo root. A plain `git apply` run from inside the
+            # (untracked) decode dir skips every file ("Skipped patch",
+            # exit 0) because git checks the index; that is what made health
+            # checks #1 and #2 report all 27 patches as SKIPPED-ALL even
+            # though the SDP patch is proven good in regen #5 and build #6.
+            git apply --reject --whitespace=nowarn --directory="$DIR" --unsafe-paths "$SRC_DIR/$PATCH" > "$WORK/last-apply.log" 2>&1
             APPLY_EXIT=$?
             SKIPPED=$(grep -c "Skipped patch" "$WORK/last-apply.log" || true)
             REJ_LIST=$(cd "$DIR" && find . -name "*.rej" | sort)
