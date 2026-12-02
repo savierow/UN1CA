@@ -157,6 +157,18 @@ jobs:
           # target (A33) jars: create_work_dir.sh copies the source system
           # into the work dir and customize.sh decodes that services.jar.
           SRC_FW_PATH="$(cut -d "/" -f 1 -s <<< "$SOURCE_FIRMWARE")_$(cut -d "/" -f 2 -s <<< "$SOURCE_FIRMWARE")"
+          # Decode exactly like the build does (scripts/apktool.sh): install
+          # the source framework, then decode with --no-debug-info, one
+          # thread, and the framework tag. A plain `apktool d -f` decoded
+          # only classes.dex from the same services.jar that the build
+          # decodes into smali/ + smali_classes2/, so the raw invocation is
+          # not faithful to the build.
+          FRAMEWORK_DIR="$TOOLS_DIR/apktool/framework"
+          TAG="$(grep "^ro.build.version.incremental=" "$FW_DIR/$SRC_FW_PATH/system/system/build.prop" | cut -d= -f2)"
+          echo "framework tag: $TAG"
+          if [ ! -f "$FRAMEWORK_DIR/1-$TAG.apk" ]; then
+            "$TOOLS_DIR/bin/apktool" if -p "$FRAMEWORK_DIR" -t "$TAG" "$FW_DIR/$SRC_FW_PATH/system/system/framework/framework-res.apk"
+          fi
           for JAR in services framework; do
             JAR_PATH=$(find "$FW_DIR/$SRC_FW_PATH" -path "*system/framework/$JAR.jar" | head -n 1)
             if [ -z "$JAR_PATH" ]; then
@@ -165,7 +177,11 @@ jobs:
               continue
             fi
             echo "$JAR.jar: $JAR_PATH"
-            "$TOOLS_DIR/bin/apktool" d -f "$JAR_PATH" -o "$WORK/$JAR.jar.out"
+            echo "$JAR dex files in jar:"
+            unzip -l "$JAR_PATH" | grep -E "classes[0-9]*\.dex" || true
+            "$TOOLS_DIR/bin/apktool" d --no-debug-info -j 1 -o "$WORK/$JAR.jar.out" -p "$FRAMEWORK_DIR" -t "$TAG" "$JAR_PATH"
+            echo "$JAR decoded dirs:"
+            ls "$WORK/$JAR.jar.out"
             SMALI_COUNT=$(find "$WORK/$JAR.jar.out" -name "*.smali" | wc -l)
             echo "$JAR decoded smali files: $SMALI_COUNT"
             if [ "$SMALI_COUNT" -eq 0 ]; then
@@ -181,14 +197,12 @@ jobs:
             if [ "$JAR" = "services" ]; then
               find "$WORK/$JAR.jar.test" -name "*.smali" -exec sed -i 's/^\.source.*/\.source "SourceFile"/g' {} +
             fi
-            cd "$WORK/$JAR.jar.test"
             set +e
-            git apply --reject --whitespace=nowarn "$SRC_DIR/unica/mods/deknox/sdp/$JAR.jar/0001-Nuke-Knox-SDP.patch" > "$WORK/$JAR-apply.log" 2>&1
+            git apply --reject --whitespace=nowarn --directory="$WORK/$JAR.jar.test" --unsafe-paths "$SRC_DIR/unica/mods/deknox/sdp/$JAR.jar/0001-Nuke-Knox-SDP.patch" > "$WORK/$JAR-apply.log" 2>&1
             echo "apply exit code: $?" >> "$WORK/$JAR-apply.log"
             set -e
             echo "=== rejected hunks ===" >> "$WORK/$JAR-apply.log"
-            find . -name "*.rej" >> "$WORK/$JAR-apply.log"
-            cd "$SRC_DIR"
+            find "$WORK/$JAR.jar.test" -name "*.rej" >> "$WORK/$JAR-apply.log"
             while IFS= read -r rej; do
               rel="${rej%.rej}"
               mkdir -p "$WORK/artifacts/$JAR/$(dirname "$rel")"
@@ -211,6 +225,7 @@ jobs:
           find "$WORK/artifacts" -type f | head -50
 
       - name: Upload regen results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: regen-sdp
