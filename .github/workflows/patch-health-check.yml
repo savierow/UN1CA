@@ -113,7 +113,7 @@ jobs:
         run: ./scripts/build_dependencies.sh
 
       - name: Download source firmware (S22 only)
-        # Only the SOURCE (S22) firmware is needed: the deknox patches apply
+        # Only the SOURCE (S22) firmware is needed: the patches apply
         # to the source jars/APKs, so the A33 target firmware (~7 GB) is skipped.
         uses: nick-fields/retry@v4
         with:
@@ -125,7 +125,7 @@ jobs:
       - name: Extract source firmware (S22 only)
         run: ./scripts/extract_fw.sh --ignore-target
 
-      - name: Test all deknox patches against latest firmware
+      - name: Test all patches against latest firmware
         run: |
           set +e
           source ./buildenv.sh a33x
@@ -204,9 +204,10 @@ jobs:
           apply_patch() {
             local PATCH="$1"
             local DIR="${2:-}"
+            local MODLABEL="${3:-}"
             local TARGET MOD TOTAL SKIPPED APPLY_EXIT STATUS REJ_LIST
             TARGET=$(basename "$(dirname "$PATCH")")
-            MOD=$(basename "$(dirname "$(dirname "$PATCH")")")
+            MOD="${MODLABEL:-$(basename "$(dirname "$(dirname "$PATCH")")")}" 
             if [ -z "$DIR" ]; then
               DIR="$WORK/$TARGET.test"
             fi
@@ -269,13 +270,41 @@ jobs:
             done
           }
 
-          # HDM replacements (customize.sh): the hdm patches expect the HDM
-          # version and policy type already substituted in Traceur.apk and
-          # knoxsdk.jar, so replicate those two replacements here, after
-          # ddar and before hdm.
+          # Apply all .patch files of one smali-layout mod
+          # (unica/mods/<mod>/smali/<partition>/<path>/<target>/*.patch),
+          # in sorted path order, to the matching .test trees. The mod name
+          # is passed as the artifact label because the patch path's parent
+          # dir is the partition path, not the mod.
+          apply_smali_mod() {
+            local MOD="$1"
+            local PATCH
+            for PATCH in $(cd "$SRC_DIR/unica/mods/$MOD/smali" 2>/dev/null && find . -name "*.patch" | sort); do
+              apply_patch "unica/mods/$MOD/smali/${PATCH#./}" "" "$MOD"
+            done
+          }
+
+          # knoxpatch (direct layout, like deknox): apply the three patches
+          # in the order customize.sh does it. The SMALI_PATCH operations in
+          # that file (method-return replacements) are not .patch files and
+          # are NOT tested here.
+          apply_knoxpatch() {
+            apply_patch "unica/mods/knoxpatch/framework.jar/0001-Introduce-KnoxPatchHooks.patch"
+            apply_patch "unica/mods/knoxpatch/knoxsdk.jar/0001-Introduce-KnoxPatchHooks.patch"
+            apply_patch "unica/mods/knoxpatch/services.jar/0001-Bypass-ICD-verification.patch"
+          }
+
+          # HDM replacements (customize.sh): the build replaces the actual
+          # HDM version and policy type values with the placeholders
+          # HDM_VERSION / HDM_POLICY_TYPE in each target's HdmManager.smali
+          # (SMALI_PATCH replaceall) right before applying that target's
+          # hdm patch. The values are read from knoxsdk.jar's HdmManager.
+          # services.jar gets NO replacement (the build applies its hdm
+          # patch without one, and it passes). The HdmManager file lives in
+          # a different smali_classesN dir per target (SecSettings uses
+          # smali_classes4), so it is located with find.
           apply_hdm_replacements() {
-            local HDM_SMALI="smali/com/samsung/android/knox/hdm/HdmManager.smali"
-            local SRC_FILE="$WORK/knoxsdk.jar.test/$HDM_SMALI"
+            local HDM_SMALI="com/samsung/android/knox/hdm/HdmManager.smali"
+            local SRC_FILE="$WORK/knoxsdk.jar.test/smali/$HDM_SMALI"
             if [ ! -f "$SRC_FILE" ]; then
               echo "WARNING: $HDM_SMALI not found in knoxsdk.jar, skipping HDM replacements" | tee -a "$WORK/artifacts/summary.log"
               return 0
@@ -288,23 +317,34 @@ jobs:
               return 0
             fi
             echo "HDM replacements: HDM_VERSION=$HDM_VERSION HDM_POLICY_TYPE=$HDM_POLICY_TYPE" | tee -a "$WORK/artifacts/summary.log"
-            local F
-            for F in "$WORK/Traceur.apk.test/$HDM_SMALI" "$WORK/knoxsdk.jar.test/$HDM_SMALI"; do
-              [ -f "$F" ] || continue
-              sed -i "s/HDM_VERSION/$HDM_VERSION/g; s/HDM_POLICY_TYPE/$HDM_POLICY_TYPE/g" "$F"
+            local VER_ESC="${HDM_VERSION//./\\.}"
+            local T F
+            for T in DeviceDiagnostics.apk ManagedProvisioning.apk SecSettings.apk SecSettingsIntelligence.apk StorageManager.apk Traceur.apk knoxsdk.jar; do
+              F=$(find "$WORK/$T.test" -path "*$HDM_SMALI" -print -quit 2>/dev/null)
+              [ -n "$F" ] || continue
+              sed -i "s/$VER_ESC/HDM_VERSION/g; s/$HDM_POLICY_TYPE/HDM_POLICY_TYPE/g" "$F"
             done
             return 0
           }
 
-          TARGETS=$(cd "$SRC_DIR/unica/mods/deknox" && find . -name "*.patch" -exec dirname {} \; | xargs -n1 basename | sort -u)
+          TARGETS=$( { cd "$SRC_DIR/unica/mods/deknox" && find . -name "*.patch" -exec dirname {} \; | xargs -n1 basename; cd "$SRC_DIR/unica/mods/knoxpatch" && find . -name "*.patch" -exec dirname {} \; | xargs -n1 basename; cd "$SRC_DIR/unica/mods" && find . -path "*/smali/*" -name "*.patch" -exec dirname {} \; | xargs -n1 basename; } | sort -u )
           echo "Targets to decode: $TARGETS" | tee -a "$WORK/artifacts/summary.log"
           for T in $TARGETS; do
             decode_target "$T"
           done
 
-          # Main sequence, in the same order customize.sh applies them for
-          # a33x (essi, ESE chip present): sdp, ddar, hdm, knoxguard, kmxai,
-          # blockchain (the else branch of the ESE if/else).
+          # Main sequence, in the same order the build applies them for
+          # a33x (essi, ESE chip present). apply_modules.sh processes
+          # unica/mods/ alphabetically; deknox and knoxpatch have their own
+          # order inside (customize.sh), the other mods use the smali/
+          # layout. Mods with no .patch files (bootanim, bootsound,
+          # callsounds, monotype, outdoor, pinconfirm, preload, prophide)
+          # have nothing to test here.
+          # Pre-deknox mods:
+          for MOD in blocklist choidujour csc daagent gamesprops hma keybox; do
+            apply_smali_mod "$MOD"
+          done
+          # deknox (sdp, ddar, hdm, knoxguard, kmxai, blockchain):
           apply_mod sdp
           apply_mod ddar
           apply_hdm_replacements
@@ -312,6 +352,12 @@ jobs:
           apply_mod knoxguard
           apply_mod kmxai
           apply_mod blockchain
+          # knoxpatch:
+          apply_knoxpatch
+          # Post-knoxpatch mods:
+          for MOD in multiuser paradigm pif settings setupwizard tweaks wallpaper; do
+            apply_smali_mod "$MOD"
+          done
 
           # Conditional/alternative patches, each on a fresh decode so they
           # cannot interfere with the main sequence or each other.
@@ -344,7 +390,7 @@ jobs:
             echo "RESULT: FAIL - one or more patches did not apply cleanly" | tee -a "$WORK/artifacts/summary.log"
             exit 1
           fi
-          echo "RESULT: PASS - all deknox patches apply cleanly" | tee -a "$WORK/artifacts/summary.log"
+          echo "RESULT: PASS - all patches apply cleanly" | tee -a "$WORK/artifacts/summary.log"
           exit 0
 
       - name: Upload patch health results
