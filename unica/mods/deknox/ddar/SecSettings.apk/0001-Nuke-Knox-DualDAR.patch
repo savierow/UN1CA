@@ -24,7 +24,7 @@ Subject: [PATCH] Nuke Knox DualDAR (November firmware)
  17 files changed, 1124 insertions(+), 2120 deletions(-)
 
 diff --git a/smali/com/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment.smali b/smali/com/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment.smali
-index 6ac7c6d..125f825 100644
+index 6ac7c6d..4855f78 100644
 --- a/smali/com/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment.smali
 +++ b/smali/com/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment.smali
 @@ -83,8 +83,6 @@
@@ -1978,10 +1978,10 @@ index 6ac7c6d..125f825 100644
  
 -    const-string v7, "mandatory_biometrics"
 +    const-string v6, "mandatory_biometrics"
++
++    const/4 v9, -0x1
  
 -    invoke-static {v5, v7, v6}, Landroid/provider/Settings$Secure;->getInt(Landroid/content/ContentResolver;Ljava/lang/String;I)I
-+    const/4 v9, -0x1
-+
 +    invoke-static {v5, v6, v9}, Landroid/provider/Settings$Secure;->getInt(Landroid/content/ContentResolver;Ljava/lang/String;I)I
  
      move-result v5
@@ -2306,11 +2306,13 @@ index 6ac7c6d..125f825 100644
      invoke-virtual {v14}, Ljava/lang/Enum;->ordinal()I
  
      move-result v7
-@@ -8971,11 +8812,12 @@
+@@ -8971,11 +8812,14 @@
  
      iget-boolean v12, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsUCMKeyguardEnabled:Z
  
-+    iget-object v27, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->prime_number:[I
++    iget-object v3, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->prime_number:[I
++
++    move-object/from16 v27, v3
 +
      move/from16 p1, v4
  
@@ -2321,7 +2323,7 @@ index 6ac7c6d..125f825 100644
  
      iget v4, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mUserId:I
  
-@@ -9007,22 +8849,38 @@
+@@ -9007,22 +8851,38 @@
      goto/16 :goto_29
  
      :pswitch_8
@@ -2364,7 +2366,7 @@ index 6ac7c6d..125f825 100644
  
      const/4 v11, 0x1
  
-@@ -9033,7 +8891,7 @@
+@@ -9033,7 +8893,7 @@
  
      move-result v4
  
@@ -2373,7 +2375,7 @@ index 6ac7c6d..125f825 100644
  
      const/16 v19, 0x1
  
-@@ -9043,7 +8901,12 @@
+@@ -9043,7 +8903,12 @@
  
      const/4 v7, 0x0
  
@@ -2387,7 +2389,7 @@ index 6ac7c6d..125f825 100644
      iget-boolean v4, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsMultifactorAuthEnforced:Z
  
      if-eqz v4, :cond_3c
-@@ -9063,6 +8926,7 @@
+@@ -9063,6 +8928,7 @@
  
      aget v1, v27, v16
  
@@ -2395,7 +2397,7 @@ index 6ac7c6d..125f825 100644
      mul-int/2addr v1, v11
  
      :goto_1f
-@@ -9075,22 +8939,48 @@
+@@ -9075,22 +8941,48 @@
      :cond_3d
      move v1, v7
  
@@ -2449,7 +2451,7 @@ index 6ac7c6d..125f825 100644
      iget-boolean v7, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mFromChinaSUW:Z
  
      if-nez v7, :cond_3e
-@@ -9204,7 +9094,7 @@
+@@ -9204,7 +9096,7 @@
  
      goto/16 :goto_29
  
@@ -2458,7 +2460,7 @@ index 6ac7c6d..125f825 100644
      if-eqz v12, :cond_38
  
      iget-boolean v1, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsSupportChangePin:Z
-@@ -9215,28 +9105,37 @@
+@@ -9215,28 +9107,37 @@
  
      aget v1, v27, v17
  
@@ -2508,7 +2510,7 @@ index 6ac7c6d..125f825 100644
      const/16 v17, 0x0
  
      iget-boolean v1, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsMultifactorAuthEnforced:Z
-@@ -9257,9 +9156,9 @@
+@@ -9257,9 +9158,9 @@
      :goto_24
      aget v1, v27, v17
  
@@ -2520,7 +2522,7 @@ index 6ac7c6d..125f825 100644
      const/16 v17, 0x0
  
      iget-object v4, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mContext:Landroid/content/Context;
-@@ -9268,6 +9167,8 @@
+@@ -9268,6 +9169,8 @@
  
      move-result-object v4
  
@@ -2529,7 +2531,7 @@ index 6ac7c6d..125f825 100644
      const v11, 0x7f050015
  
      invoke-virtual {v4, v11}, Landroid/content/res/Resources;->getBoolean(I)Z
-@@ -9280,12 +9181,12 @@
+@@ -9280,12 +9183,12 @@
  
      move v7, v4
  
@@ -2544,7 +2546,7 @@ index 6ac7c6d..125f825 100644
  
      const/4 v7, 0x1
  
-@@ -9300,21 +9201,7 @@
+@@ -9300,21 +9203,7 @@
  
      if-eqz v11, :cond_49
  
@@ -2566,7 +2568,7 @@ index 6ac7c6d..125f825 100644
  
      :cond_49
      iget-boolean v11, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsMultifactorAuthEnforced:Z
-@@ -9329,32 +9216,21 @@
+@@ -9329,32 +9218,21 @@
  
      const/4 v4, 0x0
  
@@ -2606,7 +2608,7 @@ index 6ac7c6d..125f825 100644
      iget-object v4, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mContext:Landroid/content/Context;
  
      invoke-virtual {v4}, Landroid/content/Context;->getResources()Landroid/content/res/Resources;
-@@ -9377,7 +9253,7 @@
+@@ -9377,7 +9255,7 @@
      goto :goto_27
  
      :cond_4f
@@ -2615,7 +2617,7 @@ index 6ac7c6d..125f825 100644
  
      const/4 v7, 0x1
  
-@@ -9388,7 +9264,7 @@
+@@ -9388,7 +9266,7 @@
  
      move v7, v4
  
@@ -2624,7 +2626,7 @@ index 6ac7c6d..125f825 100644
  
      :goto_28
      iget-boolean v11, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsSystemUser:Z
-@@ -9401,21 +9277,7 @@
+@@ -9401,21 +9279,7 @@
  
      if-eqz v11, :cond_50
  
@@ -2646,7 +2648,7 @@ index 6ac7c6d..125f825 100644
  
      :cond_50
      iget-boolean v11, v1, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsMultifactorAuthEnforced:Z
-@@ -9430,21 +9292,19 @@
+@@ -9430,21 +9294,19 @@
  
      const/4 v4, 0x0
  
@@ -2674,7 +2676,7 @@ index 6ac7c6d..125f825 100644
      :goto_29
      new-instance v7, Ljava/lang/StringBuilder;
  
-@@ -9466,7 +9326,6 @@
+@@ -9466,7 +9328,6 @@
  
      move-result-object v4
  
@@ -2682,7 +2684,7 @@ index 6ac7c6d..125f825 100644
  
      if-eqz v1, :cond_55
  
-@@ -9557,13 +9416,11 @@
+@@ -9557,13 +9418,11 @@
  
      move-result v2
  
@@ -2698,7 +2700,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getContext()Landroid/content/Context;
  
-@@ -9573,30 +9430,30 @@
+@@ -9573,30 +9432,30 @@
  
      move-result v2
  
@@ -2738,7 +2740,7 @@ index 6ac7c6d..125f825 100644
      iget-object v2, v0, Lcom/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment;->mLockPatternUtils:Lcom/android/internal/widget/LockPatternUtils;
  
      invoke-virtual {v2, v1}, Lcom/android/internal/widget/LockPatternUtils;->getKeyguardStoredPasswordQuality(I)I
-@@ -9607,27 +9464,27 @@
+@@ -9607,27 +9466,27 @@
  
      move-result-object v1
  
@@ -2775,7 +2777,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v1}, Landroidx/preference/Preference;->getSummary()Ljava/lang/CharSequence;
  
-@@ -9903,7 +9760,7 @@
+@@ -9903,7 +9762,7 @@
  
      move-result v2
  
@@ -2784,7 +2786,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
-@@ -9915,7 +9772,7 @@
+@@ -9915,7 +9774,7 @@
  
      move-result-object v2
  
@@ -2793,7 +2795,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v2}, Lcom/samsung/android/bio/face/SemBioFaceManager;->getSecurityLevel()I
  
-@@ -10032,11 +9889,11 @@
+@@ -10032,11 +9891,11 @@
  
      move-result v2
  
@@ -2807,7 +2809,7 @@ index 6ac7c6d..125f825 100644
  
      if-eqz v1, :cond_71
  
-@@ -10044,7 +9901,7 @@
+@@ -10044,7 +9903,7 @@
  
      iget-boolean v2, v2, Lcom/samsung/android/settings/password/LockTypePolicy;->mIsSecureFolderId:Z
  
@@ -2816,7 +2818,7 @@ index 6ac7c6d..125f825 100644
  
      const v2, 0x7f1429d9
  
-@@ -10062,7 +9919,7 @@
+@@ -10062,7 +9921,7 @@
  
      move-result-object v2
  
@@ -2825,7 +2827,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v2}, Landroidx/preference/Preference;->getOrder()I
  
-@@ -10158,7 +10015,7 @@
+@@ -10158,7 +10017,7 @@
  
      move-result v5
  
@@ -2834,7 +2836,7 @@ index 6ac7c6d..125f825 100644
  
      sget-object v5, Lcom/android/settings/password/ScreenLockType;->PIN:Lcom/android/settings/password/ScreenLockType;
  
-@@ -10166,7 +10023,7 @@
+@@ -10166,7 +10025,7 @@
  
      move-result v5
  
@@ -2843,7 +2845,7 @@ index 6ac7c6d..125f825 100644
  
      sget-object v5, Lcom/android/settings/password/ScreenLockType;->PASSWORD:Lcom/android/settings/password/ScreenLockType;
  
-@@ -10176,7 +10033,7 @@
+@@ -10176,7 +10035,7 @@
  
      if-eqz v2, :cond_70
  
@@ -2852,7 +2854,7 @@ index 6ac7c6d..125f825 100644
  
      :cond_70
      const-string v2, "unlock_set_fingerprint"
-@@ -10197,7 +10054,7 @@
+@@ -10197,7 +10056,7 @@
  
      invoke-static {v1, v4}, Lcom/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment;->removePreferenceByKey(Landroidx/preference/PreferenceScreen;Ljava/lang/String;)V
  
@@ -2861,7 +2863,7 @@ index 6ac7c6d..125f825 100644
  
      :cond_71
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
-@@ -10208,7 +10065,7 @@
+@@ -10208,7 +10067,7 @@
  
      move-result-object v2
  
@@ -2870,7 +2872,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
-@@ -10218,17 +10075,17 @@
+@@ -10218,17 +10077,17 @@
  
      move-result-object v2
  
@@ -2893,7 +2895,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
-@@ -10236,7 +10093,7 @@
+@@ -10236,7 +10095,7 @@
  
      instance-of v2, v2, Lcom/samsung/android/settings/biometrics/BiometricsChooseLockGeneric;
  
@@ -2902,7 +2904,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
-@@ -10248,11 +10105,11 @@
+@@ -10248,11 +10107,11 @@
  
      move-result v2
  
@@ -2916,7 +2918,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
-@@ -10262,9 +10119,9 @@
+@@ -10262,9 +10121,9 @@
  
      invoke-static {v2, v3}, Lcom/samsung/android/settings/knox/KnoxUtils;->showPolicyDialog(Landroidx/fragment/app/FragmentActivity;Lcom/samsung/android/settings/knox/KnoxUtils$KnoxPasswordChangePolicy;)V
  
@@ -2928,7 +2930,7 @@ index 6ac7c6d..125f825 100644
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
      move-result-object v2
-@@ -10275,11 +10132,11 @@
+@@ -10275,11 +10134,11 @@
  
      move-result v2
  
@@ -2942,7 +2944,7 @@ index 6ac7c6d..125f825 100644
  
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
-@@ -10290,7 +10147,7 @@
+@@ -10290,7 +10149,7 @@
      invoke-static {v2, v3}, Lcom/samsung/android/settings/knox/KnoxUtils;->showPolicyDialog(Landroidx/fragment/app/FragmentActivity;Lcom/samsung/android/settings/knox/KnoxUtils$KnoxPasswordChangePolicy;)V
  
      :cond_74
@@ -2951,7 +2953,7 @@ index 6ac7c6d..125f825 100644
      invoke-virtual {v0}, Landroidx/fragment/app/Fragment;->getActivity()Landroidx/fragment/app/FragmentActivity;
  
      iget v0, v0, Lcom/android/settings/password/ChooseLockGeneric$ChooseLockGenericFragment;->mUserId:I
-@@ -10308,8 +10165,6 @@
+@@ -10308,8 +10167,6 @@
      :cond_75
      return-void
  
@@ -2960,7 +2962,7 @@ index 6ac7c6d..125f825 100644
      :pswitch_data_0
      .packed-switch 0x8
          :pswitch_5
-@@ -10322,22 +10177,22 @@
+@@ -10322,22 +10179,22 @@
  
      :pswitch_data_1
      .packed-switch 0x0
