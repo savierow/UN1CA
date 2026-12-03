@@ -111,6 +111,14 @@ jobs:
       - name: Build dependencies
         run: ./scripts/build_dependencies.sh
 
+      - name: Install asgard-fus for pinned August firmware
+        # download_fw.sh uses asgard (not samloader) to fetch the pinned
+        # August 2026 releases. asgard-fus is installed into the same venv
+        # that build_dependencies.sh created.
+        run: |
+          source "$TOOLS_DIR/venv/bin/activate"
+          pip install asgard-fus==4.2.3
+
       - name: Download stock firmwares
         uses: nick-fields/retry@v4
         with:
