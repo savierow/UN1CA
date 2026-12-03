@@ -54238,9 +54238,9 @@ index 8d85f10..62f43bf 100644
 -    invoke-static {}, Lcom/android/server/knox/dar/SecureUtil;->generateRandomBytes()[B
 +    sget-object v10, Lcom/android/server/knox/dar/SecureUtil;->sSecureRandom:Ljava/security/SecureRandom;
 +
-+    const/16 v18, 0x8
++    const/16 v14, 0x8
 +
-+    invoke-virtual {v10, v18}, Ljava/security/SecureRandom;->generateSeed(I)[B
++    invoke-virtual {v10, v14}, Ljava/security/SecureRandom;->generateSeed(I)[B
  
      move-result-object v10
  
